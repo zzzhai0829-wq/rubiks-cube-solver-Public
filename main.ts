@@ -4,10 +4,15 @@
 // processes. All pruning tables are computed at startup; nothing is read from
 // disk except the input files.
 //
-// Usage: node main.ts <input-dir> <output-dir>
-//   Reads <input-dir>/<id>.txt (one line, 54 facelet letters in U,R,F,D,L,B
-//   order, Kociemba order) and writes <output-dir>/<id>/solution.txt
-//   (space-separated moves, no trailing newline; empty file = solved).
+// Usage: node main.ts
+//   The grader runs it with no arguments; the directories come from the
+//   environment: MAKEFUN_INPUT_DIR (default /input) and MAKEFUN_OUTPUT_DIR
+//   (default /output). Two arguments <input-dir> <output-dir> are also
+//   accepted, for local runs. Reads <input-dir>/<id>/cube.txt (one line,
+//   54 facelet letters in U,R,F,D,L,B order, Kociemba order) and writes
+//   <output-dir>/<id>/solution.txt (space-separated moves, no trailing
+//   newline; empty file = solved). A flat <input-dir>/<id>.txt layout is
+//   also accepted, for local test harnesses.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -625,12 +630,14 @@ function isSolvable(cube: Cubie): boolean {
 
 function main(): void {
   const args = process.argv.slice(2);
-  const inputDir = args[0];
-  const outputDir = args[1];
-  if (!inputDir || !outputDir) {
-    console.error("usage: node main.ts <input-dir> <output-dir>");
-    process.exit(1);
-  }
+  // Graded contract: no arguments; the directories come from the
+  // environment. The argv form is kept as a fallback for local runs.
+  // Never exit nonzero for a missing/odd input: write what can be written
+  // (empty solution.txt for anything unsolvable) and exit 0.
+  const inputDir =
+    process.env.MAKEFUN_INPUT_DIR ?? args[0] ?? "/input";
+  const outputDir =
+    process.env.MAKEFUN_OUTPUT_DIR ?? args[1] ?? "/output";
   const debug = process.env.RUBIKS_DEBUG === "1";
   const tStart = Date.now();
   buildMoveTables();
@@ -638,17 +645,33 @@ function main(): void {
   if (debug)
     console.error(`tables built in ${Date.now() - tStart}ms`);
 
-  let files: string[] = [];
+  let entries: string[] = [];
   try {
-    files = fs
-      .readdirSync(inputDir)
-      .filter((n) => n.endsWith(".txt"))
-      .sort();
+    entries = fs.readdirSync(inputDir).sort();
   } catch {
-    files = [];
+    entries = [];
   }
-  for (const name of files) {
-    const id = name.slice(0, -4);
+  for (const name of entries) {
+    const full = path.join(inputDir, name);
+    let id: string;
+    let cubePath: string;
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(full);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) {
+      // Graded layout: <input-dir>/<id>/cube.txt
+      id = name;
+      cubePath = path.join(full, "cube.txt");
+    } else if (name.endsWith(".txt")) {
+      // Flat layout, for local test harnesses: <input-dir>/<id>.txt
+      id = name.slice(0, -4);
+      cubePath = full;
+    } else {
+      continue;
+    }
     const outSub = path.join(outputDir, id);
     const outPath = path.join(outSub, "solution.txt");
     try {
@@ -658,9 +681,7 @@ function main(): void {
     }
     let solution = "";
     try {
-      const text = fs
-        .readFileSync(path.join(inputDir, name), "utf8")
-        .trim();
+      const text = fs.readFileSync(cubePath, "utf8").trim();
       const cube = parseFacelets(text);
       if (cube && isSolvable(cube)) {
         const t0 = Date.now();
